@@ -4,6 +4,7 @@ import com.example.data.model.AgentToolStep
 import com.example.data.model.ChatAttachment
 import com.example.data.model.FewShotExample
 import com.example.data.model.RetrievedSource
+import com.example.data.model.WebGroundingSource
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.encodeToString
@@ -48,6 +49,7 @@ class ChatRepository(
         systemPrompt: String = ConversationEntity.DEFAULT_SYSTEM_PROMPT,
         activeKnowledgePackId: String? = null,
         agentModeEnabled: Boolean = false,
+        searchGroundingEnabled: Boolean = false,
         modelName: String = "Gemma 4 E2B"
     ): ConversationEntity {
         val now = System.currentTimeMillis()
@@ -59,6 +61,7 @@ class ChatRepository(
             systemPrompt = systemPrompt,
             activeKnowledgePackId = activeKnowledgePackId,
             agentModeEnabled = agentModeEnabled,
+            searchGroundingEnabled = searchGroundingEnabled,
             modelName = modelName
         )
         conversationDao.upsertConversation(entity)
@@ -89,6 +92,10 @@ class ChatRepository(
         conversationDao.updateAgentMode(id, enabled)
     }
 
+    suspend fun setConversationSearchGrounding(id: String, enabled: Boolean) {
+        conversationDao.updateSearchGrounding(id, enabled)
+    }
+
     suspend fun saveMessage(
         id: String = UUID.randomUUID().toString(),
         conversationId: String,
@@ -98,6 +105,9 @@ class ChatRepository(
         attachments: List<ChatAttachment> = emptyList(),
         toolSteps: List<AgentToolStep> = emptyList(),
         retrievedSources: List<RetrievedSource> = emptyList(),
+        webSources: List<WebGroundingSource> = emptyList(),
+        searchQueries: List<String> = emptyList(),
+        searchEntryPointHtml: String? = null,
         timestamp: Long = System.currentTimeMillis(),
         latencyMs: Long = 0L,
         tokenEstimate: Int = 0
@@ -111,6 +121,9 @@ class ChatRepository(
             attachmentsJson = json.encodeToString(attachments),
             toolStepsJson = json.encodeToString(toolSteps),
             retrievedSourcesJson = json.encodeToString(retrievedSources),
+            webSourcesJson = json.encodeToString(webSources),
+            searchQueriesJson = json.encodeToString(searchQueries),
+            searchEntryPointHtml = searchEntryPointHtml,
             timestamp = timestamp,
             latencyMs = latencyMs,
             tokenEstimate = tokenEstimate
@@ -134,6 +147,12 @@ class ChatRepository(
 
     fun decodeSources(raw: String): List<RetrievedSource> =
         runCatching { json.decodeFromString<List<RetrievedSource>>(raw) }.getOrDefault(emptyList())
+
+    fun decodeWebSources(raw: String): List<WebGroundingSource> =
+        runCatching { json.decodeFromString<List<WebGroundingSource>>(raw) }.getOrDefault(emptyList())
+
+    fun decodeSearchQueries(raw: String): List<String> =
+        runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
 
     fun decodeFewShotExamples(raw: String): List<FewShotExample> =
         runCatching { json.decodeFromString<List<FewShotExample>>(raw) }.getOrDefault(emptyList())

@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
@@ -44,9 +45,12 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.AlertDialog
@@ -59,8 +63,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -103,6 +109,7 @@ import com.example.data.model.MessageRole
 import com.example.ui.StreamingMessageUi
 import com.example.ui.components.AssistantMessageBlock
 import com.example.ui.components.UserMessageBubble
+import com.example.voice.AudioRecordingState
 import com.example.voice.VoiceState
 import java.io.File
 
@@ -117,23 +124,31 @@ fun ChatScreen(
     composerText: String,
     engineState: EngineRuntimeState,
     voiceState: VoiceState,
+    audioRecordingState: AudioRecordingState,
+    isCloudGenerating: Boolean,
     knowledgePacks: List<KnowledgePackEntity>,
     draftAgentMode: Boolean,
+    draftSearchGrounding: Boolean,
     draftKnowledgePackId: String?,
     activeModelDisplayName: String,
     showDrawerButton: Boolean,
     onOpenDrawer: () -> Unit,
     onOpenModelHub: () -> Unit,
     onOpenKnowledgeVault: () -> Unit,
+    onOpenLiveVoice: () -> Unit,
     onNewChat: () -> Unit,
     onComposerChange: (String) -> Unit,
     onAttachImage: (Uri) -> Unit,
     onAttachDocument: (Uri) -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onToggleAgentMode: (Boolean) -> Unit,
+    onToggleSearchGrounding: (Boolean) -> Unit,
     onSelectKnowledgePack: (String?) -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
+    onStartAudioTranscribe: () -> Unit,
+    onStopAndTranscribeAudio: () -> Unit,
+    onCancelAudioTranscribe: () -> Unit,
     onSpeakText: (String) -> Unit,
     onStopSpeaking: () -> Unit,
     onSend: () -> Unit,
@@ -145,6 +160,7 @@ fun ChatScreen(
     var showAttachMenu by remember { mutableStateOf(false) }
     var showPackPicker by remember { mutableStateOf(false) }
     var showMicRationale by remember { mutableStateOf(false) }
+    var pendingMicAction by remember { mutableStateOf("transcribe") }
     var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -167,17 +183,36 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            onStartVoice()
+            if (pendingMicAction == "dictate") onStartVoice() else onStartAudioTranscribe()
         } else {
             showMicRationale = true
         }
     }
 
-    fun handleVoiceTap() {
+    fun handleTranscribeMicTap() {
+        if (audioRecordingState.isRecording) {
+            onStopAndTranscribeAudio()
+            return
+        }
+        if (audioRecordingState.isTranscribing) return
+        pendingMicAction = "transcribe"
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            onStartAudioTranscribe()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun handleOfflineVoiceTap() {
         if (voiceState.isListening) {
             onStopVoice()
             return
         }
+        pendingMicAction = "dictate"
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
@@ -209,6 +244,7 @@ fun ChatScreen(
     }
 
     val agentEnabled = conversation?.agentModeEnabled ?: draftAgentMode
+    val searchGroundingEnabled = conversation?.searchGroundingEnabled ?: draftSearchGrounding
     val effectivePackId = conversation?.activeKnowledgePackId ?: draftKnowledgePackId
     val activePack = knowledgePacks.firstOrNull { it.id == effectivePackId }
 
@@ -247,6 +283,7 @@ fun ChatScreen(
                                     .clip(CircleShape)
                                     .background(
                                         when {
+                                            searchGroundingEnabled -> MaterialTheme.colorScheme.primary
                                             engineState.isLoading -> MaterialTheme.colorScheme.primary
                                             engineState.isInitialized -> MaterialTheme.colorScheme.secondary
                                             else -> MaterialTheme.colorScheme.outline
@@ -254,13 +291,17 @@ fun ChatScreen(
                                     )
                             )
                             Text(
-                                text = activeModelDisplayName,
+                                text = if (searchGroundingEnabled) "Gemini 4 Search" else activeModelDisplayName,
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (engineState.isInitialized) engineState.activeBackend.name else "Setup",
+                                text = when {
+                                    searchGroundingEnabled -> "Web"
+                                    engineState.isInitialized -> engineState.activeBackend.name
+                                    else -> "Setup"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -276,6 +317,16 @@ fun ChatScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = onOpenLiveVoice,
+                        modifier = Modifier.testTag("topbar_live_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = "Live voice conversation",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                     IconButton(
                         onClick = onNewChat,
@@ -322,9 +373,11 @@ fun ChatScreen(
                     activePack = activePack,
                     onOpenModelHub = onOpenModelHub,
                     onOpenKnowledgeVault = onOpenKnowledgeVault,
+                    onOpenLiveVoice = onOpenLiveVoice,
                     onSelectPackClick = { showPackPicker = true },
-                    onPromptPicked = { starter, useAgent ->
+                    onPromptPicked = { starter, useAgent, useSearch ->
                         if (useAgent) onToggleAgentMode(true)
+                        if (useSearch) onToggleSearchGrounding(true)
                         onComposerChange(starter)
                     },
                     modifier = Modifier
@@ -354,11 +407,17 @@ fun ChatScreen(
                                         )
                                     }
                                     MessageRole.ASSISTANT -> {
+                                        val webSources = repository.decodeWebSources(msg.webSourcesJson)
+                                        val queries = repository.decodeSearchQueries(msg.searchQueriesJson)
                                         AssistantMessageBlock(
                                             content = msg.content,
                                             thinkingContent = msg.thinkingContent,
                                             toolSteps = repository.decodeToolSteps(msg.toolStepsJson),
                                             retrievedSources = repository.decodeSources(msg.retrievedSourcesJson),
+                                            webSources = webSources,
+                                            searchQueries = queries,
+                                            searchEntryPointHtml = msg.searchEntryPointHtml,
+                                            isSearchGrounded = webSources.isNotEmpty() || queries.isNotEmpty(),
                                             latencyMs = msg.latencyMs,
                                             tokenEstimate = msg.tokenEstimate,
                                             isStreaming = false,
@@ -385,6 +444,10 @@ fun ChatScreen(
                                         thinkingContent = stream.thinkingContent,
                                         toolSteps = stream.toolSteps,
                                         retrievedSources = stream.retrievedSources,
+                                        webSources = stream.webSources,
+                                        searchQueries = stream.searchQueries,
+                                        searchEntryPointHtml = stream.searchEntryPointHtml,
+                                        isSearchGrounded = stream.isSearchGrounded,
                                         latencyMs = 0L,
                                         tokenEstimate = 0,
                                         isStreaming = true,
@@ -399,7 +462,87 @@ fun ChatScreen(
                 }
             }
 
-            // Voice live listening banner
+            // Gemini 3.5 Audio Recording / Transcription Banner
+            AnimatedVisibility(visible = audioRecordingState.isRecording || audioRecordingState.isTranscribing) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (audioRecordingState.isTranscribing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.transcribing_audio_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                    )
+                                    Text(
+                                        text = "${stringResource(R.string.transcribe_recording_label)} (${audioRecordingState.elapsedSeconds}s)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            if (audioRecordingState.isRecording) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = onCancelAudioTranscribe) {
+                                        Text("Cancel")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onStopAndTranscribeAudio,
+                                        modifier = Modifier.testTag("finish_transcribe_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Transcribe")
+                                    }
+                                }
+                            }
+                        }
+                        if (audioRecordingState.isRecording) {
+                            LinearProgressIndicator(
+                                progress = { audioRecordingState.amplitude.coerceIn(0.05f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(50))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // On-device Voice live listening banner
             AnimatedVisibility(visible = voiceState.isListening || voiceState.error != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -459,6 +602,21 @@ fun ChatScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        item {
+                            FilterChip(
+                                selected = searchGroundingEnabled,
+                                onClick = { onToggleSearchGrounding(!searchGroundingEnabled) },
+                                label = { Text(stringResource(R.string.google_search_label)) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.Public,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("google_search_chip")
+                            )
+                        }
                         item {
                             FilterChip(
                                 selected = agentEnabled,
@@ -598,13 +756,26 @@ fun ChatScreen(
                                         )
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Offline Voice Dictation") },
+                                    leadingIcon = { Icon(Icons.Outlined.RecordVoiceOver, null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        handleOfflineVoiceTap()
+                                    }
+                                )
                             }
                         }
 
                         OutlinedTextField(
                             value = composerText,
                             onValueChange = onComposerChange,
-                            placeholder = { Text(stringResource(R.string.message_placeholder)) },
+                            placeholder = {
+                                Text(
+                                    if (searchGroundingEnabled) "Ask with live Google Search…"
+                                    else stringResource(R.string.message_placeholder)
+                                )
+                            },
                             maxLines = 5,
                             shape = RoundedCornerShape(22.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -618,28 +789,29 @@ fun ChatScreen(
                         )
 
                         IconButton(
-                            onClick = { handleVoiceTap() },
+                            onClick = { handleTranscribeMicTap() },
+                            enabled = !audioRecordingState.isTranscribing,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (voiceState.isListening) MaterialTheme.colorScheme.secondaryContainer
+                                    if (audioRecordingState.isRecording) MaterialTheme.colorScheme.errorContainer
                                     else Color.Transparent
                                 )
                                 .testTag("voice_input_button")
                         ) {
                             Icon(
-                                imageVector = if (voiceState.isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                                contentDescription = "Voice input",
-                                tint = if (voiceState.isListening) {
-                                    MaterialTheme.colorScheme.secondary
+                                imageVector = if (audioRecordingState.isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                                contentDescription = "Record & transcribe audio",
+                                tint = if (audioRecordingState.isRecording) {
+                                    MaterialTheme.colorScheme.error
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                             )
                         }
 
-                        val isGenerating = engineState.isGenerating
+                        val isGenerating = engineState.isGenerating || isCloudGenerating
                         val canSend = composerText.isNotBlank() || pendingAttachments.isNotEmpty()
                         IconButton(
                             onClick = { if (isGenerating) onStopGenerating() else onSend() },
@@ -762,8 +934,9 @@ private fun EmptyChatWelcome(
     activePack: KnowledgePackEntity?,
     onOpenModelHub: () -> Unit,
     onOpenKnowledgeVault: () -> Unit,
+    onOpenLiveVoice: () -> Unit,
     onSelectPackClick: () -> Unit,
-    onPromptPicked: (prompt: String, enableAgent: Boolean) -> Unit,
+    onPromptPicked: (prompt: String, enableAgent: Boolean, enableSearch: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -782,7 +955,7 @@ private fun EmptyChatWelcome(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_neural_core_hero),
-                    contentDescription = "LocalMind on-device neural core",
+                    contentDescription = "LocalMind neural core",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -819,7 +992,7 @@ private fun EmptyChatWelcome(
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "100% On-Device • Zero Cloud Telemetry",
+                                text = "Hybrid: Offline LiteRT-LM • Gemini Live & Search",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -827,7 +1000,7 @@ private fun EmptyChatWelcome(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "How can I help offline today?",
+                        text = "How can I help today?",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -858,12 +1031,12 @@ private fun EmptyChatWelcome(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Load Gemma 4 E2B (.litertlm)",
+                                text = "Offline Gemma 4 E2B or Instant Cloud",
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
                         Text(
-                            text = "No .litertlm weights are loaded on this device yet. Download Gemma 4 E2B (2.6 GB) or import an existing local .litertlm file to enable offline streaming inference.",
+                            text = "Download Gemma 4 E2B in Model Hub for 100% offline inference, or toggle Google Search / tap Live Voice in the top bar right away.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -872,7 +1045,16 @@ private fun EmptyChatWelcome(
                                 onClick = onOpenModelHub,
                                 modifier = Modifier.testTag("setup_model_hub_button")
                             ) {
-                                Text("Open Model Hub")
+                                Text("Model Hub")
+                            }
+                            OutlinedButton(onClick = onOpenLiveVoice) {
+                                Icon(
+                                    Icons.Outlined.GraphicEq,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Live Voice")
                             }
                             if (knowledgePacks.isEmpty()) {
                                 OutlinedButton(onClick = onOpenKnowledgeVault) {
@@ -902,47 +1084,64 @@ private fun EmptyChatWelcome(
         }
 
         item {
+            data class StarterItem(
+                val title: String,
+                val prompt: String,
+                val isAgent: Boolean,
+                val isSearch: Boolean
+            )
             val starters = listOf(
-                Triple(
-                    "Autonomous Agent Task",
-                    "Check my device storage & battery, then create 3 focused productivity tasks for today.",
-                    true
+                StarterItem(
+                    title = "Search the Web (Gemini 4)",
+                    prompt = "What are the latest updates on Android on-device AI and Gemma models?",
+                    isAgent = false,
+                    isSearch = true
                 ),
-                Triple(
-                    "Analyze Image or PDF",
-                    "Attach a photo or PDF using + and summarize key insights, diagrams, and action items.",
-                    false
+                StarterItem(
+                    title = "Autonomous Agent Task",
+                    prompt = "Check my device storage & battery, then create 3 focused productivity tasks for today.",
+                    isAgent = true,
+                    isSearch = false
                 ),
-                Triple(
-                    "Private Code Review",
-                    "Write a clean Kotlin coroutine Flow retry operator with exponential backoff.",
-                    false
+                StarterItem(
+                    title = "Analyze Image or PDF",
+                    prompt = "Attach a photo or PDF using + and summarize key insights, diagrams, and action items.",
+                    isAgent = false,
+                    isSearch = false
                 ),
-                Triple(
-                    "Query Trained Knowledge",
-                    "Search my local Knowledge Vault for key concepts and synthesize an executive brief.",
-                    true
+                StarterItem(
+                    title = "Query Trained Knowledge",
+                    prompt = "Search my local Knowledge Vault for key concepts and synthesize an executive brief.",
+                    isAgent = true,
+                    isSearch = false
                 )
             )
             Column(
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                starters.forEach { (title, prompt, isAgent) ->
+                starters.forEach { item ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         tonalElevation = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPromptPicked(prompt, isAgent) }
+                            .clickable { onPromptPicked(item.prompt, item.isAgent, item.isSearch) }
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (isAgent) {
+                                if (item.isSearch) {
+                                    Icon(
+                                        Icons.Outlined.Public,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else if (item.isAgent) {
                                     Icon(
                                         Icons.Outlined.Hub,
                                         contentDescription = null,
@@ -950,11 +1149,11 @@ private fun EmptyChatWelcome(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                Text(title, style = MaterialTheme.typography.titleSmall)
+                                Text(item.title, style = MaterialTheme.typography.titleSmall)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = prompt,
+                                text = item.prompt,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,

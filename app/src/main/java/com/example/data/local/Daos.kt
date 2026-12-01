@@ -35,6 +35,9 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET agentModeEnabled = :enabled, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateAgentMode(id: String, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE conversations SET searchGroundingEnabled = :enabled, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateSearchGrounding(id: String, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
 }
 
 @Dao

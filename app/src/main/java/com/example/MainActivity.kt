@@ -32,12 +32,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.ModelCatalog
+import com.example.ai.configureAppCheck
 import com.example.ui.MainViewModel
 import com.example.ui.components.ChatDrawerContent
 import com.example.ui.components.WorkspaceSection
 import com.example.ui.screens.AgentWorkspaceScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.KnowledgeVaultScreen
+import com.example.ui.screens.LiveVoiceScreen
 import com.example.ui.screens.ModelHubScreen
 import com.example.ui.theme.LocalMindTheme
 import java.io.File
@@ -46,6 +48,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val viewModel: MainViewModel = viewModel()
@@ -73,6 +76,9 @@ fun LocalMindApp(viewModel: MainViewModel) {
     val localModels by viewModel.localModels.collectAsStateWithLifecycle()
     val importedFiles by viewModel.importedFiles.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val audioRecordingState by viewModel.audioRecordingState.collectAsStateWithLifecycle()
+    val liveVoiceState by viewModel.liveVoiceState.collectAsStateWithLifecycle()
+    val isCloudGenerating by viewModel.isCloudGenerating.collectAsStateWithLifecycle()
     val knowledgePacks by viewModel.knowledgePacks.collectAsStateWithLifecycle()
     val selectedPackId by viewModel.selectedPackId.collectAsStateWithLifecycle()
     val selectedPackDocs by viewModel.selectedPackDocuments.collectAsStateWithLifecycle()
@@ -84,6 +90,7 @@ fun LocalMindApp(viewModel: MainViewModel) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val transientNotice by viewModel.transientNotice.collectAsStateWithLifecycle()
     val draftAgentMode by viewModel.draftAgentMode.collectAsStateWithLifecycle()
+    val draftSearchGrounding by viewModel.draftSearchGrounding.collectAsStateWithLifecycle()
     val draftKnowledgePackId by viewModel.draftKnowledgePackId.collectAsStateWithLifecycle()
 
     var currentSection by remember { mutableStateOf(WorkspaceSection.CHAT) }
@@ -157,28 +164,54 @@ fun LocalMindApp(viewModel: MainViewModel) {
                             composerText = composerText,
                             engineState = engineState,
                             voiceState = voiceState,
+                            audioRecordingState = audioRecordingState,
+                            isCloudGenerating = isCloudGenerating,
                             knowledgePacks = knowledgePacks,
                             draftAgentMode = draftAgentMode,
+                            draftSearchGrounding = draftSearchGrounding,
                             draftKnowledgePackId = draftKnowledgePackId,
                             activeModelDisplayName = activeModelDisplayName,
                             showDrawerButton = showDrawerBtn,
                             onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                             onOpenModelHub = { currentSection = WorkspaceSection.MODEL_HUB },
                             onOpenKnowledgeVault = { currentSection = WorkspaceSection.KNOWLEDGE_VAULT },
+                            onOpenLiveVoice = { currentSection = WorkspaceSection.LIVE_VOICE },
                             onNewChat = { viewModel.startNewChat() },
                             onComposerChange = viewModel::updateComposerText,
                             onAttachImage = viewModel::attachImage,
                             onAttachDocument = viewModel::attachDocument,
                             onRemoveAttachment = viewModel::removePendingAttachment,
                             onToggleAgentMode = viewModel::toggleConversationAgentMode,
+                            onToggleSearchGrounding = viewModel::toggleConversationSearchGrounding,
                             onSelectKnowledgePack = viewModel::attachConversationKnowledgePack,
                             onStartVoice = viewModel::startVoiceInput,
                             onStopVoice = viewModel::stopVoiceInput,
+                            onStartAudioTranscribe = viewModel::startAudioTranscriptionRecording,
+                            onStopAndTranscribeAudio = { viewModel.stopAndTranscribeAudio(autoSend = false) },
+                            onCancelAudioTranscribe = viewModel::cancelAudioTranscriptionRecording,
                             onSpeakText = { viewModel.voiceController.speak(it) },
                             onStopSpeaking = { viewModel.voiceController.stopSpeaking() },
                             onSend = { viewModel.sendChatMessage() },
                             onStopGenerating = viewModel::stopGenerating,
                             onRegenerate = viewModel::regenerateLastResponse
+                        )
+                    }
+
+                    WorkspaceSection.LIVE_VOICE -> {
+                        LiveVoiceScreen(
+                            state = liveVoiceState,
+                            showDrawerButton = showDrawerBtn,
+                            onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
+                            onSelectVoice = viewModel::selectLiveVoice,
+                            onStartLive = viewModel::startLiveVoiceConversation,
+                            onStopLive = viewModel::stopLiveVoiceConversation,
+                            onSendTextNudge = viewModel::sendLiveTextNudge,
+                            onClearTranscript = viewModel::clearLiveTranscript,
+                            onSaveTranscriptToChat = {
+                                viewModel.saveLiveTranscriptToChat {
+                                    currentSection = WorkspaceSection.CHAT
+                                }
+                            }
                         )
                     }
 

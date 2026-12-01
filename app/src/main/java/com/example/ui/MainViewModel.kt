@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.agent.LocalAgentTools
+import com.example.ai.CloudGeminiService
 import com.example.ai.DownloadProgressState
 import com.example.ai.EngineRuntimeState
 import com.example.ai.LiteRtEngineManager
@@ -28,16 +29,23 @@ import com.example.data.model.LocalModelStatus
 import com.example.data.model.MessageRole
 import com.example.data.model.ModelSpec
 import com.example.data.model.RetrievedSource
+import com.example.data.model.WebGroundingSource
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.UserSettings
 import com.example.rag.LocalKnowledgeTrainer
 import com.example.ui.theme.ThemePreference
+import com.example.voice.AudioRecorderHelper
+import com.example.voice.AudioRecordingState
+import com.example.voice.LiveVoiceController
+import com.example.voice.LiveVoiceUiState
 import com.example.voice.VoiceController
 import com.example.voice.VoiceState
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -58,7 +66,11 @@ data class StreamingMessageUi(
     val content: String,
     val thinkingContent: String,
     val toolSteps: List<AgentToolStep>,
-    val retrievedSources: List<RetrievedSource>
+    val retrievedSources: List<RetrievedSource>,
+    val webSources: List<WebGroundingSource> = emptyList(),
+    val searchQueries: List<String> = emptyList(),
+    val searchEntryPointHtml: String? = null,
+    val isSearchGrounded: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,6 +84,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val modelManager = ModelDownloadManager(app)
     private val engineManager = LiteRtEngineManager(app)
     val voiceController = VoiceController(app)
+    private val cloudGeminiService = CloudGeminiService()
+    private val audioRecorderHelper = AudioRecorderHelper()
+    val liveVoiceController = LiveVoiceController(cloudGeminiService)
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -98,6 +113,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val localModels: StateFlow<List<LocalModelStatus>> = modelManager.localModels
     val importedFiles: StateFlow<List<File>> = modelManager.importedFiles
     val voiceState: StateFlow<VoiceState> = voiceController.state
+    val audioRecordingState: StateFlow<AudioRecordingState> = audioRecorderHelper.state
+    val liveVoiceState: StateFlow<LiveVoiceUiState> = liveVoiceController.state
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
@@ -147,10 +164,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _draftAgentMode = MutableStateFlow(false)
     val draftAgentMode: StateFlow<Boolean> = _draftAgentMode.asStateFlow()
 
+    private val _draftSearchGrounding = MutableStateFlow(false)
+    val draftSearchGrounding: StateFlow<Boolean> = _draftSearchGrounding.asStateFlow()
+
     private val _draftKnowledgePackId = MutableStateFlow<String?>(null)
     val draftKnowledgePackId: StateFlow<String?> = _draftKnowledgePackId.asStateFlow()
 
-    private var downloadJob: kotlinx.coroutines.Job? = null
+    private val _isCloudGenerating = MutableStateFlow(false)
+    val isCloudGenerating: StateFlow<Boolean> = _isCloudGenerating.asStateFlow()
+
+    private var downloadJob: Job? = null
+    private var cloudGenerationJob: Job? = null
 
     val filteredConversations: StateFlow<List<ConversationEntity>> =
         combine(conversations, _searchQuery) { list, query ->
@@ -237,6 +261,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun toggleConversationSearchGrounding(enabled: Boolean) {
+        val convId = _activeConversationId.value
+        if (convId == null) {
+            _draftSearchGrounding.value = enabled
+        } else {
+            viewModelScope.launch {
+                repository.setConversationSearchGrounding(convId, enabled)
+            }
+        }
+    }
+
     fun attachConversationKnowledgePack(packId: String?) {
         val convId = _activeConversationId.value
         if (convId == null) {
@@ -287,15 +322,108 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         voiceController.stopListening()
     }
 
+    // --- Audio Recording + Gemini 3.5 Transcribe ---
+    fun startAudioTranscriptionRecording() {
+        voiceController.stopSpeaking()
+        if (!audioRecorderHelper.startRecording()) {
+            _transientNotice.value = audioRecorderHelper.state.value.error ?: "Unable to start recording"
+        }
+    }
+
+    fun cancelAudioTranscriptionRecording() {
+        audioRecorderHelper.cancelRecording()
+    }
+
+    fun stopAndTranscribeAudio(autoSend: Boolean = false) {
+        viewModelScope.launch {
+            val wavBytes = audioRecorderHelper.stopAndBuildWav()
+            if (wavBytes.size <= 44) {
+                audioRecorderHelper.setError("No audio captured.")
+                return@launch
+            }
+            audioRecorderHelper.setTranscribing(true)
+            cloudGeminiService.transcribeAudio(wavBytes)
+                .onSuccess { transcript ->
+                    audioRecorderHelper.setTranscribing(false)
+                    val current = _composerText.value
+                    _composerText.value = if (current.isBlank()) transcript else "$current $transcript"
+                    if (autoSend) {
+                        sendChatMessage()
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Audio transcription failed"
+                    audioRecorderHelper.setError(msg)
+                    _transientNotice.value = msg
+                }
+        }
+    }
+
+    // --- Live Voice Conversations (Gemini 3.8 Live) ---
+    fun selectLiveVoice(voiceName: String) {
+        liveVoiceController.selectVoice(voiceName)
+    }
+
+    fun startLiveVoiceConversation() {
+        voiceController.stopSpeaking()
+        viewModelScope.launch {
+            val packId = activeConversation.value?.activeKnowledgePackId ?: _draftKnowledgePackId.value
+            val pack = packId?.let { repository.getPackById(it) }
+            val contextHint = pack?.let {
+                "Active Knowledge Pack '${it.name}': ${it.description}. ${it.systemInstruction}"
+            }
+            liveVoiceController.startConversation(contextHint)
+        }
+    }
+
+    fun stopLiveVoiceConversation() {
+        liveVoiceController.stopConversation()
+    }
+
+    fun sendLiveTextNudge(prompt: String) {
+        liveVoiceController.sendTextContext(prompt)
+    }
+
+    fun clearLiveTranscript() {
+        liveVoiceController.clearTranscript()
+    }
+
+    fun saveLiveTranscriptToChat(onSaved: () -> Unit) {
+        val turns = liveVoiceState.value.turns
+        if (turns.isEmpty()) return
+
+        viewModelScope.launch {
+            val firstUserText = turns.firstOrNull { it.isUser }?.text ?: "Live Voice Session"
+            val title = buildConversationTitle(firstUserText, emptyList())
+            val conv = repository.createConversation(
+                title = title,
+                modelName = "Gemini 3.8 Live"
+            )
+            turns.forEachIndexed { idx, turn ->
+                repository.saveMessage(
+                    conversationId = conv.id,
+                    role = if (turn.isUser) MessageRole.USER.value else MessageRole.ASSISTANT.value,
+                    content = turn.text,
+                    timestamp = turn.timestamp + idx
+                )
+            }
+            _activeConversationId.value = conv.id
+            liveVoiceController.clearTranscript()
+            _transientNotice.value = "Saved live conversation to Room history"
+            onSaved()
+        }
+    }
+
     fun sendChatMessage(
         overridePrompt: String? = null,
         agentModeOverride: Boolean? = null,
-        knowledgePackIdOverride: String? = null
+        knowledgePackIdOverride: String? = null,
+        searchGroundingOverride: Boolean? = null
     ) {
         val rawInput = (overridePrompt ?: _composerText.value).trim()
         val attachments = _pendingAttachments.value
         if (rawInput.isEmpty() && attachments.isEmpty()) return
-        if (engineState.value.isGenerating) return
+        if (engineState.value.isGenerating || _isCloudGenerating.value) return
 
         val promptText = rawInput.ifEmpty {
             "Analyze the attached ${if (attachments.any { it.type.name == "IMAGE" }) "image(s)" else "document(s)"} in detail."
@@ -315,10 +443,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 title = buildConversationTitle(promptText, attachments),
                 activeKnowledgePackId = knowledgePackIdOverride ?: _draftKnowledgePackId.value,
                 agentModeEnabled = agentModeOverride ?: _draftAgentMode.value,
+                searchGroundingEnabled = searchGroundingOverride ?: _draftSearchGrounding.value,
                 modelName = activeModelName
             ).also { created ->
                 _activeConversationId.value = created.id
                 _draftAgentMode.value = false
+                _draftSearchGrounding.value = false
                 _draftKnowledgePackId.value = null
             }
 
@@ -336,9 +466,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 attachments = attachments
             )
 
-            // Check if LiteRT-LM engine is loaded
-            if (!engineState.value.isInitialized) {
-                val hint = "No on-device `.litertlm` model is loaded yet. Open the **Model Hub** (top bar pill) to download **Gemma 4 E2B** or import a local `.litertlm` file.\n\nYour message and attachments are safely saved in your local Room database."
+            val searchGrounded = searchGroundingOverride ?: conv.searchGroundingEnabled
+
+            // Check if LiteRT-LM engine is loaded when running offline mode
+            if (!searchGrounded && !engineState.value.isInitialized) {
+                val hint = "No on-device `.litertlm` model is loaded yet. Open the **Model Hub** (top bar pill) to download **Gemma 4 E2B** or import a local `.litertlm` file, or toggle **Google Search** below for live web-grounded answers.\n\nYour message and attachments are safely saved in your local Room database."
                 repository.saveMessage(
                     conversationId = conv.id,
                     role = MessageRole.ASSISTANT.value,
@@ -367,15 +499,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 agentModeEnabled = agentMode
             )
 
-            // Prepare multimodal image bytes + document extracted text
+            // Prepare multimodal image bytes/paths + document extracted text
             val imageBytes = mutableListOf<ByteArray>()
+            val imagePaths = mutableListOf<String>()
             val docContextBuilder = StringBuilder()
 
             for (att in attachments) {
                 if (att.localImagePath != null) {
+                    imagePaths.add(att.localImagePath)
                     documentProcessor.loadImageBytes(att.localImagePath)?.let { imageBytes.add(it) }
                 }
                 for (pagePath in att.pageImagePaths) {
+                    imagePaths.add(pagePath)
                     documentProcessor.loadImageBytes(pagePath)?.let { imageBytes.add(it) }
                 }
                 if (!att.extractedText.isNullOrBlank()) {
@@ -393,13 +528,120 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val assistantMsgId = UUID.randomUUID().toString()
             val recordedSteps = mutableListOf<AgentToolStep>()
 
+            if (searchGrounded) {
+                _isCloudGenerating.value = true
+                _streamingMessage.value = StreamingMessageUi(
+                    conversationId = conv.id,
+                    messageId = assistantMsgId,
+                    content = "",
+                    thinkingContent = "",
+                    toolSteps = emptyList(),
+                    retrievedSources = retrieved,
+                    isSearchGrounded = true
+                )
+
+                cloudGenerationJob?.cancel()
+                cloudGenerationJob = viewModelScope.launch {
+                    try {
+                        val result = cloudGeminiService.streamSearchGroundedChat(
+                            systemInstruction = augmentedSystem,
+                            history = historyBeforeSend,
+                            userPrompt = finalPrompt,
+                            imagePaths = imagePaths,
+                            temperature = currentSettings.temperature,
+                            topP = currentSettings.topP,
+                            topK = currentSettings.topK,
+                            onTextDelta = { delta ->
+                                _streamingMessage.update { current ->
+                                    current?.copy(content = current.content + delta)
+                                }
+                            },
+                            onGroundingUpdate = { webSources, queries, html ->
+                                _streamingMessage.update { current ->
+                                    current?.copy(
+                                        webSources = webSources,
+                                        searchQueries = queries,
+                                        searchEntryPointHtml = html
+                                    )
+                                }
+                            }
+                        )
+
+                        result.onSuccess { grounded ->
+                            val finalStream = _streamingMessage.value
+                            val answer = finalStream?.content?.trim().orEmpty()
+                                .ifBlank { "(No answer returned)" }
+                            val tokenEst = (answer.length / 4).coerceAtLeast(1)
+
+                            repository.saveMessage(
+                                id = assistantMsgId,
+                                conversationId = conv.id,
+                                role = MessageRole.ASSISTANT.value,
+                                content = answer,
+                                retrievedSources = retrieved,
+                                webSources = grounded.webSources,
+                                searchQueries = grounded.searchQueries,
+                                searchEntryPointHtml = grounded.searchEntryPointHtml,
+                                latencyMs = grounded.latencyMs,
+                                tokenEstimate = tokenEst
+                            )
+                            _streamingMessage.value = null
+
+                            if (currentSettings.speakResponses && answer.isNotBlank()) {
+                                voiceController.speak(answer)
+                            }
+                        }.onFailure { err ->
+                            val partial = _streamingMessage.value?.content?.trim().orEmpty()
+                            val errMsg = err.message ?: "Google Search request failed"
+                            val fullText = if (partial.isNotEmpty()) {
+                                "$partial\n\n[Interrupted: $errMsg]"
+                            } else {
+                                "Google Search error: $errMsg"
+                            }
+                            repository.saveMessage(
+                                id = assistantMsgId,
+                                conversationId = conv.id,
+                                role = MessageRole.ASSISTANT.value,
+                                content = fullText,
+                                retrievedSources = retrieved,
+                                webSources = _streamingMessage.value?.webSources.orEmpty(),
+                                searchQueries = _streamingMessage.value?.searchQueries.orEmpty(),
+                                searchEntryPointHtml = _streamingMessage.value?.searchEntryPointHtml
+                            )
+                            _streamingMessage.value = null
+                            _transientNotice.value = errMsg
+                        }
+                    } catch (e: CancellationException) {
+                        val partial = _streamingMessage.value?.content?.trim().orEmpty()
+                        if (partial.isNotEmpty()) {
+                            repository.saveMessage(
+                                id = assistantMsgId,
+                                conversationId = conv.id,
+                                role = MessageRole.ASSISTANT.value,
+                                content = "$partial\n\n[Stopped]",
+                                retrievedSources = retrieved,
+                                webSources = _streamingMessage.value?.webSources.orEmpty(),
+                                searchQueries = _streamingMessage.value?.searchQueries.orEmpty(),
+                                searchEntryPointHtml = _streamingMessage.value?.searchEntryPointHtml
+                            )
+                        }
+                        _streamingMessage.value = null
+                        throw e
+                    } finally {
+                        _isCloudGenerating.value = false
+                    }
+                }
+                return@launch
+            }
+
             _streamingMessage.value = StreamingMessageUi(
                 conversationId = conv.id,
                 messageId = assistantMsgId,
                 content = "",
                 thinkingContent = "",
                 toolSteps = emptyList(),
-                retrievedSources = retrieved
+                retrievedSources = retrieved,
+                isSearchGrounded = false
             )
 
             val agentTools = LocalAgentTools(
@@ -496,6 +738,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopGenerating() {
+        cloudGenerationJob?.cancel()
+        cloudGenerationJob = null
+        _isCloudGenerating.value = false
         engineManager.cancelGeneration()
     }
 
@@ -823,6 +1068,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        cloudGenerationJob?.cancel()
+        audioRecorderHelper.release()
+        liveVoiceController.release()
         engineManager.shutdown()
         voiceController.release()
         super.onCleared()

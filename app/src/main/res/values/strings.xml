@@ -5,5 +5,8 @@
     <string name="offline_badge">100% On-Device</string>
     <string name="agent_mode_label">Agent Mode</string>
     <string name="voice_listening">Listening locally…</string>
-    <string name="mic_permission_rationale">Microphone access lets you dictate prompts hands-free using Android on-device speech recognition.</string>
+    <string name="google_search_label">Google Search</string>
+    <string name="transcribe_recording_label">Recording for Gemini 3.5 Transcribe…</string>
+    <string name="transcribing_audio_label">Transcribing audio with Gemini 3.5…</string>
+    <string name="mic_permission_rationale">Microphone access lets you dictate, transcribe audio with Gemini 3.5, and hold real-time voice conversations with Gemini 3.8 Live.</string>
 </resources>

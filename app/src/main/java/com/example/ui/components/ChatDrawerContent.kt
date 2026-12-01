@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PushPin
@@ -51,6 +52,7 @@ import java.util.Calendar
 
 enum class WorkspaceSection {
     CHAT,
+    LIVE_VOICE,
     KNOWLEDGE_VAULT,
     AGENT_WORKSPACE,
     MODEL_HUB
@@ -152,6 +154,13 @@ fun ChatDrawerContent(
             selected = currentSection == WorkspaceSection.CHAT,
             tag = "nav_chat",
             onClick = { onNavigateSection(WorkspaceSection.CHAT) }
+        )
+        DrawerNavItem(
+            icon = Icons.Outlined.GraphicEq,
+            label = "Live Voice (Gemini 3.8)",
+            selected = currentSection == WorkspaceSection.LIVE_VOICE,
+            tag = "nav_live_voice",
+            onClick = { onNavigateSection(WorkspaceSection.LIVE_VOICE) }
         )
         DrawerNavItem(
             icon = Icons.Outlined.AutoStories,

@@ -14,12 +14,13 @@ data class ConversationEntity(
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val activeKnowledgePackId: String? = null,
     val agentModeEnabled: Boolean = false,
+    val searchGroundingEnabled: Boolean = false,
     val isPinned: Boolean = false,
     val modelName: String = "Gemma 4 E2B"
 ) {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are LocalMind, a private on-device AI assistant powered by Gemma 4 via LiteRT-LM. Be clear, accurate, concise, and helpful."
+            "You are LocalMind, an intelligent AI assistant. Be clear, accurate, concise, and helpful."
     }
 }
 
@@ -44,6 +45,9 @@ data class MessageEntity(
     val attachmentsJson: String = "[]",
     val toolStepsJson: String = "[]",
     val retrievedSourcesJson: String = "[]",
+    val webSourcesJson: String = "[]",
+    val searchQueriesJson: String = "[]",
+    val searchEntryPointHtml: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val latencyMs: Long = 0L,
     val tokenEstimate: Int = 0

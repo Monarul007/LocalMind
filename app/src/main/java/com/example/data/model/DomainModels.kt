@@ -38,6 +38,13 @@ data class RetrievedSource(
 )
 
 @Serializable
+data class WebGroundingSource(
+    val title: String,
+    val uri: String,
+    val domain: String? = null
+)
+
+@Serializable
 data class FewShotExample(
     val userPrompt: String,
     val idealResponse: String

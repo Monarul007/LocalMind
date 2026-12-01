@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,8 +34,11 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -48,15 +57,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.data.model.AgentToolStep
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatAttachment
 import com.example.data.model.RetrievedSource
+import com.example.data.model.WebGroundingSource
 import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -140,6 +153,10 @@ fun AssistantMessageBlock(
     thinkingContent: String?,
     toolSteps: List<AgentToolStep>,
     retrievedSources: List<RetrievedSource>,
+    webSources: List<WebGroundingSource> = emptyList(),
+    searchQueries: List<String> = emptyList(),
+    searchEntryPointHtml: String? = null,
+    isSearchGrounded: Boolean = false,
     latencyMs: Long,
     tokenEstimate: Int,
     isStreaming: Boolean,
@@ -149,6 +166,7 @@ fun AssistantMessageBlock(
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     var showThinking by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(true) }
     var inspectedSource by remember { mutableStateOf<RetrievedSource?>(null) }
@@ -178,7 +196,11 @@ fun AssistantMessageBlock(
                 )
             }
             Text(
-                text = "LocalMind",
+                text = if (isSearchGrounded || webSources.isNotEmpty()) {
+                    "LocalMind • Google Search"
+                } else {
+                    "LocalMind"
+                },
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -188,7 +210,7 @@ fun AssistantMessageBlock(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = "Streaming locally",
+                        text = if (isSearchGrounded) "Searching web…" else "Streaming locally",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -364,6 +386,112 @@ fun AssistantMessageBlock(
                 .padding(start = 2.dp)
         )
 
+        if (webSources.isNotEmpty() || searchQueries.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Public,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Google Search Sources",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (webSources.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            webSources.forEach { src ->
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier.clickable {
+                                        runCatching { uriHandler.openUri(src.uri) }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = src.title,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 220.dp)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Outlined.OpenInNew,
+                                            contentDescription = "Open source",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (searchQueries.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            searchQueries.forEach { q ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = q,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!searchEntryPointHtml.isNullOrBlank()) {
+            GoogleSearchSuggestionsView(htmlContent = searchEntryPointHtml)
+        }
+
         if (!isStreaming && content.isNotBlank()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -441,4 +569,59 @@ fun AssistantMessageBlock(
             }
         )
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun GoogleSearchSuggestionsView(htmlContent: String) {
+    val context = LocalContext.current
+    val wrappedHtml = remember(htmlContent) {
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <style>
+          body { margin: 0; padding: 0; background: transparent; }
+        </style>
+        </head>
+        <body>$htmlContent</body>
+        </html>
+        """.trimIndent()
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                setBackgroundColor(AndroidColor.TRANSPARENT)
+                settings.javaScriptEnabled = false
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val url = request?.url ?: return false
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, url))
+                        }
+                        return true
+                    }
+                }
+            }
+        },
+        update = { webView ->
+            webView.loadDataWithBaseURL(
+                "https://www.google.com",
+                wrappedHtml,
+                "text/html",
+                "UTF-8",
+                null
+            )
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp)
+    )
 }
