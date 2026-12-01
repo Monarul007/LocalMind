@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">LocalMind</string>
+    <string name="new_chat">New chat</string>
+    <string name="message_placeholder">Message LocalMind…</string>
+    <string name="offline_badge">100% On-Device</string>
+    <string name="agent_mode_label">Agent Mode</string>
+    <string name="voice_listening">Listening locally…</string>
+    <string name="mic_permission_rationale">Microphone access lets you dictate prompts hands-free using Android on-device speech recognition.</string>
+</resources>

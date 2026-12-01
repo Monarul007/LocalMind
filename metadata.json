@@ -1,0 +1,6 @@
+{
+  "name": "LocalMind",
+  "description": "Privacy-first offline AI assistant powered by LiteRT-LM (Gemma 4 E2B) with Room chat persistence, multimodal image and document analysis, voice input, local knowledge training, and an on-device agentic framework.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
