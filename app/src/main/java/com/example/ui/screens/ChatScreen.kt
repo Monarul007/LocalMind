@@ -291,7 +291,7 @@ fun ChatScreen(
                                     )
                             )
                             Text(
-                                text = if (searchGroundingEnabled) "Gemini 4 Search" else activeModelDisplayName,
+                                text = if (searchGroundingEnabled) "Gemini 3.8 Search" else activeModelDisplayName,
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1092,7 +1092,7 @@ private fun EmptyChatWelcome(
             )
             val starters = listOf(
                 StarterItem(
-                    title = "Search the Web (Gemini 4)",
+                    title = "Search the Web (Gemini 3.8)",
                     prompt = "What are the latest updates on Android on-device AI and Gemma models?",
                     isAgent = false,
                     isSearch = true

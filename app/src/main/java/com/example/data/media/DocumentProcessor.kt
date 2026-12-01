@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatAttachment
 import java.io.ByteArrayOutputStream
@@ -122,11 +124,9 @@ class DocumentProcessor(private val context: Context) {
             1f
         )
         val target = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
-                decoded,
+            decoded.scale(
                 (decoded.width * scale).toInt().coerceAtLeast(1),
-                (decoded.height * scale).toInt().coerceAtLeast(1),
-                true
+                (decoded.height * scale).toInt().coerceAtLeast(1)
             ).also { if (it !== decoded) decoded.recycle() }
         } else {
             decoded
@@ -148,7 +148,7 @@ class DocumentProcessor(private val context: Context) {
                         val targetWidth = 1024
                         val targetHeight = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * targetWidth)
                             .toInt().coerceIn(256, 1440)
-                        val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                        val bitmap = createBitmap(targetWidth, targetHeight)
                         val canvas = Canvas(bitmap)
                         canvas.drawColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

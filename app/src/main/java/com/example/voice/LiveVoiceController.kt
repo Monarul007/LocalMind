@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 enum class LiveVoiceStatus {
@@ -52,6 +54,15 @@ class LiveVoiceController(
         private const val TAG = "LiveVoiceController"
         val AVAILABLE_VOICES = listOf("Aoede", "Puck", "Charon", "Kore", "Fenrir", "Zephyr")
         private const val CONNECT_TIMEOUT_MS = 30_000L
+
+        internal fun mergeTranscriptText(existing: String, incoming: String): String {
+            if (existing.isBlank()) return incoming
+            if (incoming.startsWith(existing)) return incoming
+            val needsSpace = !existing.endsWith(" ") &&
+                !incoming.startsWith(" ") &&
+                incoming.firstOrNull()?.let { it !in listOf('.', ',', '!', '?', ';', ':', '\'') } == true
+            return if (needsSpace) "$existing $incoming" else "$existing$incoming"
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -137,7 +148,7 @@ class LiveVoiceController(
                         Log.w(TAG, "Gemini Live GoAway received: ${goAway.timeLeft}")
                         scope.launch {
                             stopConversation(
-                                notice = "Live session ending soon per server limit. Tap Start to reconnect."
+                                notice = "Live session ended per server limit. Tap Start to reconnect."
                             )
                         }
                     }
@@ -148,11 +159,11 @@ class LiveVoiceController(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Gemini Live conversation failed", e)
-                cleanupSession()
+                cleanupSession(cancelSessionJob = false)
                 _state.update {
                     it.copy(
                         status = LiveVoiceStatus.ERROR,
-                        errorMessage = e.message ?: "Unable to connect to Gemini 3.8 Live."
+                        errorMessage = e.message ?: "Unable to connect to Gemini Live."
                     )
                 }
             }
@@ -178,7 +189,7 @@ class LiveVoiceController(
 
     fun stopConversation(notice: String? = null) {
         scope.launch {
-            cleanupSession()
+            cleanupSession(cancelSessionJob = true)
             _state.update {
                 it.copy(
                     status = if (notice != null) LiveVoiceStatus.ERROR else LiveVoiceStatus.IDLE,
@@ -188,16 +199,20 @@ class LiveVoiceController(
         }
     }
 
-    private suspend fun cleanupSession() {
+    private suspend fun cleanupSession(cancelSessionJob: Boolean) {
         timerJob?.cancel()
         timerJob = null
         val session = activeSession
         activeSession = null
-        sessionJob?.cancel()
+        if (cancelSessionJob) {
+            sessionJob?.cancel()
+        }
         sessionJob = null
         if (session != null) {
             runCatching { session.stopAudioConversation() }
-            runCatching { session.close() }
+            withContext(NonCancellable) {
+                runCatching { session.close() }
+            }
         }
     }
 
@@ -206,12 +221,17 @@ class LiveVoiceController(
         timerJob = scope.launch {
             while (isActive && _state.value.status == LiveVoiceStatus.ACTIVE) {
                 delay(1_000L)
+                val session = activeSession
+                if (session != null && session.isClosed()) {
+                    stopConversation()
+                    break
+                }
                 _state.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
             }
         }
     }
 
-    private fun appendTurnChunk(isUser: Boolean, chunk: String) {
+    internal fun appendTurnChunk(isUser: Boolean, chunk: String) {
         _state.update { current ->
             val updated = current.turns.toMutableList()
             val last = updated.lastOrNull()
@@ -223,15 +243,6 @@ class LiveVoiceController(
             }
             current.copy(turns = updated)
         }
-    }
-
-    private fun mergeTranscriptText(existing: String, incoming: String): String {
-        if (existing.isBlank()) return incoming
-        if (incoming.startsWith(existing)) return incoming
-        val needsSpace = !existing.endsWith(" ") &&
-            !incoming.startsWith(" ") &&
-            incoming.firstOrNull()?.let { it !in listOf('.', ',', '!', '?', ';', ':', '\'') } == true
-        return if (needsSpace) "$existing $incoming" else "$existing$incoming"
     }
 
     fun release() {

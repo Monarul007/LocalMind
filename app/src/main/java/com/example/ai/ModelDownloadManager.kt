@@ -75,7 +75,7 @@ class ModelDownloadManager(private val context: Context) {
             LocalModelStatus(
                 spec = spec,
                 isDownloaded = valid,
-                localPath = if (valid) match?.absolutePath else null,
+                localPath = if (valid) match.absolutePath else null,
                 actualSizeBytes = match?.length() ?: 0L
             )
         }

@@ -148,7 +148,7 @@ fun LiveVoiceScreen(
                     Column {
                         Text("Live Voice Studio", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Gemini 3.8 Live • Real-Time Audio",
+                            "Gemini Live • Real-Time Audio",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -190,7 +190,7 @@ fun LiveVoiceScreen(
                 Text(
                     text = when (state.status) {
                         LiveVoiceStatus.IDLE -> "Tap the orb to start a live voice conversation"
-                        LiveVoiceStatus.CONNECTING -> "Connecting to Gemini 3.8 Live…"
+                        LiveVoiceStatus.CONNECTING -> "Connecting to Gemini Live…"
                         LiveVoiceStatus.ACTIVE -> "Live • ${formatDuration(state.elapsedSeconds)} (Interruptions enabled)"
                         LiveVoiceStatus.ERROR -> state.errorMessage ?: "Connection interrupted"
                     },
@@ -255,7 +255,7 @@ fun LiveVoiceScreen(
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = "Speak naturally with Gemini 3.8 Live. You can interrupt mid-sentence anytime, switch speaker voices above, and save the full live transcript into your local Room chat history.",
+                                    text = "Speak naturally with Gemini Live. You can interrupt mid-sentence anytime, switch speaker voices above, and save the full live transcript into your local Room chat history.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -371,7 +371,7 @@ fun LiveVoiceScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save Chat")
+                                Text("Open in Chat")
                             }
                         }
                     }
@@ -385,7 +385,7 @@ fun LiveVoiceScreen(
             onDismissRequest = { showMicRationale = false },
             title = { Text("Microphone Permission") },
             text = {
-                Text("Microphone access is required for real-time voice conversations with Gemini 3.8 Live.")
+                Text("Microphone access is required for real-time voice conversations with Gemini Live.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -500,7 +500,7 @@ private fun LiveTranscriptRow(turn: LiveTranscriptTurn) {
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(
-                    text = if (turn.isUser) "You" else "Gemini 3.8 Live",
+                    text = if (turn.isUser) "You" else "Gemini Live",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (turn.isUser) {
                         MaterialTheme.colorScheme.primary

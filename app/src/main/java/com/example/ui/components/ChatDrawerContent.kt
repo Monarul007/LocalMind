@@ -157,7 +157,7 @@ fun ChatDrawerContent(
         )
         DrawerNavItem(
             icon = Icons.Outlined.GraphicEq,
-            label = "Live Voice (Gemini 3.8)",
+            label = "Live Voice (Gemini Live)",
             selected = currentSection == WorkspaceSection.LIVE_VOICE,
             tag = "nav_live_voice",
             onClick = { onNavigateSection(WorkspaceSection.LIVE_VOICE) }

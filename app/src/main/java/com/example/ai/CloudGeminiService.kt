@@ -39,9 +39,9 @@ class CloudGeminiService {
 
     companion object {
         private const val TAG = "CloudGeminiService"
-        const val SEARCH_MODEL_ID = "gemini-4-hydrogen"
-        const val TRANSCRIBE_MODEL_ID = "gemini-3.5-transcribe"
-        const val LIVE_MODEL_ID = "gemini-3.8-live"
+        const val SEARCH_MODEL_ID = "gemini-3.8-flash"
+        const val TRANSCRIBE_MODEL_ID = "gemini-3.8-flash"
+        const val LIVE_MODEL_ID = "gemini-3.1-flash-live-preview"
         private const val REQUEST_TIMEOUT_MS = 60_000L
     }
 

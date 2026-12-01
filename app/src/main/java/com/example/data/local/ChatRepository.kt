@@ -129,9 +129,7 @@ class ChatRepository(
             tokenEstimate = tokenEstimate
         )
         messageDao.upsertMessage(msg)
-        conversationDao.getConversationById(conversationId)?.let { conv ->
-            conversationDao.upsertConversation(conv.copy(updatedAt = System.currentTimeMillis()))
-        }
+        conversationDao.touchConversation(conversationId, System.currentTimeMillis())
         return msg
     }
 

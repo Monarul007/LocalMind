@@ -1,10 +1,9 @@
 package com.example.data.local
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -18,7 +17,7 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getConversationById(id: String): ConversationEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertConversation(conversation: ConversationEntity)
 
     @Query("DELETE FROM conversations WHERE id = :id")
@@ -26,6 +25,9 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET title = :title, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateTitle(id: String, title: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE conversations SET updatedAt = :updatedAt WHERE id = :id")
+    suspend fun touchConversation(id: String, updatedAt: Long = System.currentTimeMillis())
 
     @Query("UPDATE conversations SET isPinned = :pinned WHERE id = :id")
     suspend fun updatePinned(id: String, pinned: Boolean)
@@ -48,7 +50,7 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC")
     suspend fun getMessagesOnce(conversationId: String): List<MessageEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertMessage(message: MessageEntity)
 
     @Query("DELETE FROM messages WHERE id = :id")
@@ -66,7 +68,7 @@ interface KnowledgeDao {
     @Query("SELECT * FROM knowledge_packs WHERE id = :packId LIMIT 1")
     suspend fun getPackById(packId: String): KnowledgePackEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertPack(pack: KnowledgePackEntity)
 
     @Query("DELETE FROM knowledge_packs WHERE id = :packId")
@@ -78,13 +80,13 @@ interface KnowledgeDao {
     @Query("SELECT * FROM knowledge_documents WHERE packId = :packId ORDER BY addedAt DESC")
     suspend fun getDocumentsOnce(packId: String): List<KnowledgeDocumentEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertDocument(doc: KnowledgeDocumentEntity)
 
     @Query("DELETE FROM knowledge_documents WHERE id = :docId")
     suspend fun deleteDocument(docId: String)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertChunks(chunks: List<KnowledgeChunkEntity>)
 
     @Query("DELETE FROM knowledge_chunks WHERE packId = :packId")
@@ -105,7 +107,7 @@ interface AgentWorkspaceDao {
     @Query("SELECT * FROM local_notes ORDER BY updatedAt DESC")
     suspend fun getNotesOnce(): List<LocalNoteEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertNote(note: LocalNoteEntity)
 
     @Query("DELETE FROM local_notes WHERE id = :id")
@@ -117,7 +119,7 @@ interface AgentWorkspaceDao {
     @Query("SELECT * FROM local_tasks ORDER BY isCompleted ASC, createdAt DESC")
     suspend fun getTasksOnce(): List<LocalTaskEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTask(task: LocalTaskEntity)
 
     @Update
@@ -129,7 +131,7 @@ interface AgentWorkspaceDao {
     @Query("SELECT * FROM agent_runs ORDER BY startedAt DESC")
     fun observeAgentRuns(): Flow<List<AgentRunEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAgentRun(run: AgentRunEntity)
 
     @Query("DELETE FROM agent_runs WHERE id = :id")

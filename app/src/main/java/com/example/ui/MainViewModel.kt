@@ -36,7 +36,9 @@ import com.example.rag.LocalKnowledgeTrainer
 import com.example.ui.theme.ThemePreference
 import com.example.voice.AudioRecorderHelper
 import com.example.voice.AudioRecordingState
+import com.example.voice.LiveTranscriptTurn
 import com.example.voice.LiveVoiceController
+import com.example.voice.LiveVoiceStatus
 import com.example.voice.LiveVoiceUiState
 import com.example.voice.VoiceController
 import com.example.voice.VoiceState
@@ -175,6 +177,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var downloadJob: Job? = null
     private var cloudGenerationJob: Job? = null
+    private var activeLiveConversationId: String? = null
+    private var previousLiveStatus: LiveVoiceStatus = LiveVoiceStatus.IDLE
 
     val filteredConversations: StateFlow<List<ConversationEntity>> =
         combine(conversations, _searchQuery) { list, query ->
@@ -184,7 +188,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            // Seed a default empty knowledge pack or pick latest conversation if present
             settings.collect { userSettings ->
                 val path = modelManager.resolveModelPath(
                     userSettings.selectedModelId,
@@ -198,6 +201,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         supportsVision = spec?.supportsVision ?: true,
                         maxTokens = userSettings.maxTokens
                     )
+                }
+            }
+        }
+        viewModelScope.launch {
+            liveVoiceController.state.collect { state ->
+                val wasActive = previousLiveStatus == LiveVoiceStatus.ACTIVE
+                previousLiveStatus = state.status
+                if (wasActive &&
+                    (state.status == LiveVoiceStatus.IDLE || state.status == LiveVoiceStatus.ERROR) &&
+                    state.turns.isNotEmpty()
+                ) {
+                    persistLiveTurns(state.turns, showNotice = true)
                 }
             }
         }
@@ -216,12 +231,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectConversation(conversationId: String?) {
+        if (_activeConversationId.value != conversationId) {
+            stopGenerating()
+            _streamingMessage.value = null
+        }
         _activeConversationId.value = conversationId
         _pendingAttachments.value = emptyList()
         engineManager.resetConversation()
     }
 
     fun startNewChat() {
+        stopGenerating()
+        _streamingMessage.value = null
         _activeConversationId.value = null
         _pendingAttachments.value = emptyList()
         engineManager.resetConversation()
@@ -385,6 +406,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearLiveTranscript() {
+        activeLiveConversationId = null
         liveVoiceController.clearTranscript()
     }
 
@@ -393,25 +415,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (turns.isEmpty()) return
 
         viewModelScope.launch {
-            val firstUserText = turns.firstOrNull { it.isUser }?.text ?: "Live Voice Session"
-            val title = buildConversationTitle(firstUserText, emptyList())
-            val conv = repository.createConversation(
-                title = title,
-                modelName = "Gemini 3.8 Live"
-            )
-            turns.forEachIndexed { idx, turn ->
-                repository.saveMessage(
-                    conversationId = conv.id,
-                    role = if (turn.isUser) MessageRole.USER.value else MessageRole.ASSISTANT.value,
-                    content = turn.text,
-                    timestamp = turn.timestamp + idx
-                )
-            }
-            _activeConversationId.value = conv.id
+            val convId = persistLiveTurns(turns, showNotice = false)
+            _activeConversationId.value = convId
+            activeLiveConversationId = null
             liveVoiceController.clearTranscript()
             _transientNotice.value = "Saved live conversation to Room history"
             onSaved()
         }
+    }
+
+    private suspend fun persistLiveTurns(
+        turns: List<LiveTranscriptTurn>,
+        showNotice: Boolean
+    ): String {
+        val firstUserText = turns.firstOrNull { it.isUser }?.text ?: "Live Voice Session"
+        val title = buildConversationTitle(firstUserText, emptyList())
+        val existing = activeLiveConversationId?.let { repository.getConversation(it) }
+        val conv = existing ?: repository.createConversation(
+            title = title,
+            modelName = "Gemini Live"
+        ).also { created ->
+            activeLiveConversationId = created.id
+        }
+        if (conv.title == "Live Voice Session" && firstUserText != "Live Voice Session") {
+            repository.renameConversation(conv.id, title)
+        }
+        turns.forEachIndexed { idx, turn ->
+            repository.saveMessage(
+                id = turn.id,
+                conversationId = conv.id,
+                role = if (turn.isUser) MessageRole.USER.value else MessageRole.ASSISTANT.value,
+                content = turn.text,
+                timestamp = turn.timestamp + idx
+            )
+        }
+        if (showNotice) {
+            _transientNotice.value = "Live conversation saved to Room history"
+        }
+        return conv.id
     }
 
     fun sendChatMessage(
@@ -420,8 +461,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         knowledgePackIdOverride: String? = null,
         searchGroundingOverride: Boolean? = null
     ) {
-        val rawInput = (overridePrompt ?: _composerText.value).trim()
-        val attachments = _pendingAttachments.value
+        sendChatMessageInternal(
+            overridePrompt = overridePrompt,
+            agentModeOverride = agentModeOverride,
+            knowledgePackIdOverride = knowledgePackIdOverride,
+            searchGroundingOverride = searchGroundingOverride,
+            reuseUserMessage = null
+        )
+    }
+
+    private fun sendChatMessageInternal(
+        overridePrompt: String? = null,
+        agentModeOverride: Boolean? = null,
+        knowledgePackIdOverride: String? = null,
+        searchGroundingOverride: Boolean? = null,
+        reuseUserMessage: MessageEntity? = null
+    ) {
+        val rawInput = (reuseUserMessage?.content ?: overridePrompt ?: _composerText.value).trim()
+        val attachments = if (reuseUserMessage != null) {
+            repository.decodeAttachments(reuseUserMessage.attachmentsJson)
+        } else {
+            _pendingAttachments.value
+        }
         if (rawInput.isEmpty() && attachments.isEmpty()) return
         if (engineState.value.isGenerating || _isCloudGenerating.value) return
 
@@ -429,7 +490,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             "Analyze the attached ${if (attachments.any { it.type.name == "IMAGE" }) "image(s)" else "document(s)"} in detail."
         }
 
-        if (overridePrompt == null) {
+        if (overridePrompt == null && reuseUserMessage == null) {
             _composerText.value = ""
             _pendingAttachments.value = emptyList()
         }
@@ -439,32 +500,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val activeModelName = ModelCatalog.findById(currentSettings.selectedModelId)?.displayName
                 ?: File(currentSettings.customModelPath ?: "").nameWithoutExtension.ifBlank { "Gemma 4 E2B" }
 
-            val conv = activeConversation.value ?: repository.createConversation(
-                title = buildConversationTitle(promptText, attachments),
-                activeKnowledgePackId = knowledgePackIdOverride ?: _draftKnowledgePackId.value,
-                agentModeEnabled = agentModeOverride ?: _draftAgentMode.value,
-                searchGroundingEnabled = searchGroundingOverride ?: _draftSearchGrounding.value,
-                modelName = activeModelName
-            ).also { created ->
-                _activeConversationId.value = created.id
-                _draftAgentMode.value = false
-                _draftSearchGrounding.value = false
-                _draftKnowledgePackId.value = null
-            }
+            val conv = _activeConversationId.value?.let { repository.getConversation(it) }
+                ?: repository.createConversation(
+                    title = buildConversationTitle(promptText, attachments),
+                    activeKnowledgePackId = knowledgePackIdOverride ?: _draftKnowledgePackId.value,
+                    agentModeEnabled = agentModeOverride ?: _draftAgentMode.value,
+                    searchGroundingEnabled = searchGroundingOverride ?: _draftSearchGrounding.value,
+                    modelName = activeModelName
+                ).also { created ->
+                    _activeConversationId.value = created.id
+                    _draftAgentMode.value = false
+                    _draftSearchGrounding.value = false
+                    _draftKnowledgePackId.value = null
+                }
 
             if (conv.title == "New Chat") {
                 repository.renameConversation(conv.id, buildConversationTitle(promptText, attachments))
             }
 
-            val historyBeforeSend = repository.getMessagesOnce(conv.id)
+            val historyBeforeSend = if (reuseUserMessage != null) {
+                repository.getMessagesOnce(conv.id).filter { it.id != reuseUserMessage.id }
+            } else {
+                repository.getMessagesOnce(conv.id)
+            }
 
-            // Save User message immediately in Room
-            repository.saveMessage(
-                conversationId = conv.id,
-                role = MessageRole.USER.value,
-                content = promptText,
-                attachments = attachments
-            )
+            if (reuseUserMessage == null) {
+                // Save User message immediately in Room
+                repository.saveMessage(
+                    conversationId = conv.id,
+                    role = MessageRole.USER.value,
+                    content = promptText,
+                    attachments = attachments
+                )
+            }
 
             val searchGrounded = searchGroundingOverride ?: conv.searchGroundingEnabled
 
@@ -585,7 +653,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 latencyMs = grounded.latencyMs,
                                 tokenEstimate = tokenEst
                             )
-                            _streamingMessage.value = null
+                            if (_streamingMessage.value?.messageId == assistantMsgId) {
+                                _streamingMessage.value = null
+                            }
 
                             if (currentSettings.speakResponses && answer.isNotBlank()) {
                                 voiceController.speak(answer)
@@ -608,7 +678,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 searchQueries = _streamingMessage.value?.searchQueries.orEmpty(),
                                 searchEntryPointHtml = _streamingMessage.value?.searchEntryPointHtml
                             )
-                            _streamingMessage.value = null
+                            if (_streamingMessage.value?.messageId == assistantMsgId) {
+                                _streamingMessage.value = null
+                            }
                             _transientNotice.value = errMsg
                         }
                     } catch (e: CancellationException) {
@@ -625,7 +697,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 searchEntryPointHtml = _streamingMessage.value?.searchEntryPointHtml
                             )
                         }
-                        _streamingMessage.value = null
+                        if (_streamingMessage.value?.messageId == assistantMsgId) {
+                            _streamingMessage.value = null
+                        }
                         throw e
                     } finally {
                         _isCloudGenerating.value = false
@@ -652,7 +726,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 onStepRecorded = { step ->
                     recordedSteps.add(step)
                     _streamingMessage.update { current ->
-                        current?.copy(toolSteps = recordedSteps.toList())
+                        if (current?.messageId == assistantMsgId) {
+                            current.copy(toolSteps = recordedSteps.toList())
+                        } else {
+                            current
+                        }
                     }
                 }
             )
@@ -670,10 +748,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 temperature = currentSettings.temperature,
                 onChunk = { textDelta, thoughtDelta ->
                     _streamingMessage.update { current ->
-                        current?.copy(
-                            content = current.content + textDelta,
-                            thinkingContent = current.thinkingContent + thoughtDelta
-                        )
+                        if (current?.messageId == assistantMsgId) {
+                            current.copy(
+                                content = current.content + textDelta,
+                                thinkingContent = current.thinkingContent + thoughtDelta
+                            )
+                        } else {
+                            current
+                        }
                     }
                 },
                 onComplete = { latencyMs ->
@@ -695,7 +777,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             latencyMs = latencyMs,
                             tokenEstimate = tokenEst
                         )
-                        _streamingMessage.value = null
+                        if (_streamingMessage.value?.messageId == assistantMsgId) {
+                            _streamingMessage.value = null
+                        }
 
                         if (currentSettings.speakResponses && answer.isNotBlank()) {
                             voiceController.speak(answer)
@@ -718,7 +802,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             toolSteps = recordedSteps.toList(),
                             retrievedSources = retrieved
                         )
-                        _streamingMessage.value = null
+                        if (_streamingMessage.value?.messageId == assistantMsgId) {
+                            _streamingMessage.value = null
+                        }
                     }
                 }
             )
@@ -731,9 +817,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val lastUser = msgs.lastOrNull { it.role == MessageRole.USER.value } ?: return
         viewModelScope.launch {
             repository.deleteMessagesAfter(convId, lastUser.timestamp)
-            val attachments = repository.decodeAttachments(lastUser.attachmentsJson)
-            _pendingAttachments.value = attachments
-            sendChatMessage(overridePrompt = lastUser.content)
+            sendChatMessageInternal(reuseUserMessage = lastUser)
         }
     }
 

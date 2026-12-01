@@ -183,7 +183,7 @@ class AudioRecorderHelper {
         return (rms / 8000.0).toFloat().coerceIn(0f, 1f)
     }
 
-    private fun buildWavBytes(pcmData: ByteArray): ByteArray {
+    internal fun buildWavBytes(pcmData: ByteArray): ByteArray {
         val totalDataLen = pcmData.size + 36
         val byteRate = SAMPLE_RATE * CHANNELS * BITS_PER_SAMPLE / 8
         val blockAlign = (CHANNELS * BITS_PER_SAMPLE / 8).toShort()

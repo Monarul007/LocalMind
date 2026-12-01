@@ -209,7 +209,7 @@ class LocalAgentTools(
     }
 }
 
-private object SafeMathEvaluator {
+internal object SafeMathEvaluator {
     fun evaluate(expr: String): Double {
         val clean = expr.replace(" ", "").lowercase(Locale.US)
         var pos = -1

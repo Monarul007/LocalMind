@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,7 +94,7 @@ fun LocalMindApp(viewModel: MainViewModel) {
     val draftSearchGrounding by viewModel.draftSearchGrounding.collectAsStateWithLifecycle()
     val draftKnowledgePackId by viewModel.draftKnowledgePackId.collectAsStateWithLifecycle()
 
-    var currentSection by remember { mutableStateOf(WorkspaceSection.CHAT) }
+    var currentSection by rememberSaveable { mutableStateOf(WorkspaceSection.CHAT) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }

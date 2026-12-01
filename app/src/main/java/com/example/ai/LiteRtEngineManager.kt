@@ -1,6 +1,8 @@
 package com.example.ai
 
 import android.content.Context
+import android.os.Build
+import android.util.Log
 import com.example.agent.LocalAgentTools
 import com.example.data.local.MessageEntity
 import com.example.data.model.InferenceBackend
@@ -41,6 +43,43 @@ data class EngineRuntimeState(
 
 class LiteRtEngineManager(private val context: Context) {
 
+    companion object {
+        private const val TAG = "LiteRtEngineManager"
+
+        @Volatile
+        private var nativeLibPreloaded = false
+
+        private fun ensureNativeLoaded() {
+            if (nativeLibPreloaded) return
+            synchronized(this) {
+                if (!nativeLibPreloaded) {
+                    try {
+                        System.loadLibrary("litertlm_jni")
+                        nativeLibPreloaded = true
+                    } catch (e: UnsatisfiedLinkError) {
+                        Log.w(TAG, "System.loadLibrary(litertlm_jni) deferred to AAR loader", e)
+                    }
+                }
+            }
+        }
+
+        private fun isEmulator(): Boolean {
+            return Build.FINGERPRINT.startsWith("generic") ||
+                Build.FINGERPRINT.startsWith("unknown") ||
+                Build.MODEL.contains("google_sdk") ||
+                Build.MODEL.contains("Emulator") ||
+                Build.MODEL.contains("Android SDK built for") ||
+                Build.MANUFACTURER.contains("Genymotion") ||
+                (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic")) ||
+                Build.HARDWARE.contains("goldfish") ||
+                Build.HARDWARE.contains("ranchu") ||
+                Build.PRODUCT.contains("sdk") ||
+                Build.PRODUCT.contains("vbox86p") ||
+                Build.PRODUCT.contains("emulator") ||
+                Build.PRODUCT.contains("simulator")
+        }
+    }
+
     private val executor = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
     private val mutex = Mutex()
@@ -49,6 +88,7 @@ class LiteRtEngineManager(private val context: Context) {
     private var conversation: Conversation? = null
 
     private var lastConversationKey: String? = null
+    private var lastRequestedBackend: InferenceBackend? = null
 
     private val _state = MutableStateFlow(EngineRuntimeState())
     val state: StateFlow<EngineRuntimeState> = _state.asStateFlow()
@@ -63,14 +103,17 @@ class LiteRtEngineManager(private val context: Context) {
             mutex.withLock {
                 if (engine != null &&
                     engine?.engineConfig?.modelPath == modelPath &&
-                    _state.value.activeBackend == requestedBackend
+                    lastRequestedBackend == requestedBackend
                 ) {
                     return@launch
                 }
                 releaseInternal()
                 _state.update { it.copy(isLoading = true, error = null) }
 
-                val tryOrder = if (requestedBackend == InferenceBackend.GPU) {
+                ensureNativeLoaded()
+
+                val emulator = isEmulator()
+                val tryOrder = if (requestedBackend == InferenceBackend.GPU && !emulator) {
                     listOf(InferenceBackend.GPU, InferenceBackend.CPU)
                 } else {
                     listOf(InferenceBackend.CPU)
@@ -129,6 +172,7 @@ class LiteRtEngineManager(private val context: Context) {
                 }
 
                 if (engine != null && loadedBackend != null) {
+                    lastRequestedBackend = requestedBackend
                     _state.value = EngineRuntimeState(
                         isInitialized = true,
                         isLoading = false,
@@ -138,6 +182,7 @@ class LiteRtEngineManager(private val context: Context) {
                         error = null
                     )
                 } else {
+                    lastRequestedBackend = null
                     _state.value = EngineRuntimeState(
                         isInitialized = false,
                         isLoading = false,
@@ -271,6 +316,7 @@ class LiteRtEngineManager(private val context: Context) {
         conversation?.close()
         conversation = null
         lastConversationKey = null
+        lastRequestedBackend = null
         engine?.close()
         engine = null
         _state.value = EngineRuntimeState()

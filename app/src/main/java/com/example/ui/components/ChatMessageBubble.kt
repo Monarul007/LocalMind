@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -34,12 +36,10 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -440,7 +440,7 @@ fun AssistantMessageBlock(
                                             modifier = Modifier.widthIn(max = 220.dp)
                                         )
                                         Icon(
-                                            imageVector = Icons.Outlined.OpenInNew,
+                                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                                             contentDescription = "Open source",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(12.dp)
@@ -517,7 +517,7 @@ fun AssistantMessageBlock(
                         .testTag("speak_response_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.VolumeUp,
+                        imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
                         contentDescription = "Read aloud",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
